@@ -106,15 +106,28 @@ const db = {
   },
 
   async createRegistration(payload) {
-    const { data, error } = await sb.from('registrations').insert(payload).select().single();
+    // RPC 사용 — SECURITY DEFINER로 RLS 우회 (직접 INSERT는 RLS로 차단됨)
+    const { data, error } = await sb.rpc('create_registration', {
+      p_program_id: payload.program_id,
+      p_name: payload.name,
+      p_email: payload.email,
+      p_phone: payload.phone || null,
+      p_party_size: payload.party_size,
+      p_note: payload.note || null
+    });
     if (error) throw error;
-    return data;
+    return { id: data };
   },
 
   async createContact(payload) {
-    const { data, error } = await sb.from('contacts').insert(payload).select().single();
+    const { data, error } = await sb.rpc('create_contact', {
+      p_name: payload.name,
+      p_email: payload.email,
+      p_subject: payload.subject,
+      p_message: payload.message
+    });
     if (error) throw error;
-    return data;
+    return { id: data };
   }
 };
 
