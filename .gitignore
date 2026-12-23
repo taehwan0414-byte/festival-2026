@@ -1,0 +1,28 @@
+# ===== 에이전트 / 도구 산출물 (로컬 참조용, 배포 불필요) =====
+.agents/
+notion/
+skills-lock.json
+DESIGN.md
+
+# ===== macOS =====
+.DS_Store
+
+# ===== 의존성 / 빌드 =====
+node_modules/
+dist/
+build/
+
+# ===== 환경 / 시크릿 =====
+.env
+.env.local
+*.local
+
+# ===== 에디터 =====
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ===== 로그 =====
+*.log
