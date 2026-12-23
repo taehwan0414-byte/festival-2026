@@ -145,6 +145,26 @@ app.get('/', (req, res) => {
   });
 });
 
+// 디버그: service_role 키 동작 확인 (관리자 전용)
+app.get('/api/admin/debug', requireAdmin, async (req, res) => {
+  try {
+    const regsTest = await sbAdmin.from('registrations').select('id, name').limit(5);
+    const contactsTest = await sbAdmin.from('contacts').select('id, name').limit(5);
+    res.json({
+      sbAdmin_exists: !!sbAdmin,
+      regs_count: regsTest.data?.length || 0,
+      regs_error: regsTest.error?.message || null,
+      regs_data_sample: (regsTest.data || []).slice(0, 2),
+      contacts_count: contactsTest.data?.length || 0,
+      contacts_error: contactsTest.error?.message || null,
+      key_length: SUPABASE_SERVICE_KEY ? SUPABASE_SERVICE_KEY.length : 0,
+      key_starts_with: SUPABASE_SERVICE_KEY ? SUPABASE_SERVICE_KEY.slice(0, 10) : ''
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'debug_failed', message: err.message });
+  }
+});
+
 /* ============================================================
    공개 API: 프로그램
    ============================================================ */
