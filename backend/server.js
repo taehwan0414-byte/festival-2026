@@ -246,16 +246,39 @@ app.get('/api/analytics', async (req, res) => {
 // 목록 (필터: status, program_id)
 app.get('/api/admin/registrations', requireAdmin, async (req, res) => {
   try {
+    // 조인 없이 단순 조회 (안정성 우선)
     let q = sbAdmin.from('registrations')
-      .select('id, program_id, name, email, phone, party_size, status, note, created_at, updated_at, programs(title, emoji)')
+      .select('id, program_id, name, email, phone, party_size, status, note, created_at, updated_at')
       .order('created_at', { ascending: false })
       .limit(200);
     if (req.query.status) q = q.eq('status', req.query.status);
     if (req.query.program_id) q = q.eq('program_id', req.query.program_id);
     const { data, error } = await q;
-    if (error) throw error;
-    res.json({ registrations: data || [], count: data?.length || 0 });
+    if (error) {
+      console.error('registrations query error:', error);
+      throw error;
+    }
+
+    // program_id → title 맵 구성 (별도 조회)
+    const programIds = [...new Set((data || []).map(r => r.program_id))];
+    let programMap = {};
+    if (programIds.length > 0) {
+      const { data: progs, error: pErr } = await sbAdmin.from('programs')
+        .select('id, title, emoji')
+        .in('id', programIds);
+      if (!pErr && progs) {
+        progs.forEach(p => { programMap[p.id] = { title: p.title, emoji: p.emoji }; });
+      }
+    }
+
+    const result = (data || []).map(r => ({
+      ...r,
+      programs: programMap[r.program_id] || null
+    }));
+
+    res.json({ registrations: result, count: result.length });
   } catch (err) {
+    console.error('GET /api/admin/registrations error:', err);
     res.status(500).json({ error: 'fetch_failed', message: err.message });
   }
 });
@@ -284,10 +307,12 @@ app.patch('/api/admin/registrations/:id', requireAdmin, async (req, res) => {
     const { data, error } = await sbAdmin.from('registrations')
       .update({ status })
       .eq('id', req.params.id)
-      .select()
-      .single();
+      .select();
     if (error) throw error;
-    res.json(data);
+    if (!data || data.length === 0) {
+      return res.status(404).json({ error: 'not_found', message: '해당 신청을 찾을 수 없습니다.' });
+    }
+    res.json(data[0]);
   } catch (err) {
     res.status(500).json({ error: 'update_failed', message: err.message });
   }
@@ -297,17 +322,28 @@ app.patch('/api/admin/registrations/:id', requireAdmin, async (req, res) => {
 app.get('/api/admin/registrations.csv', requireAdmin, async (req, res) => {
   try {
     let q = sbAdmin.from('registrations')
-      .select('name, email, phone, party_size, status, note, created_at, programs(title, start_at)')
+      .select('name, email, phone, party_size, status, note, created_at, program_id')
       .order('created_at', { ascending: false })
       .limit(1000);
     if (req.query.status) q = q.eq('status', req.query.status);
     const { data, error } = await q;
     if (error) throw error;
 
+    // program_id → program 정보 맵
+    const programIds = [...new Set((data || []).map(r => r.program_id))];
+    let programMap = {};
+    if (programIds.length > 0) {
+      const { data: progs } = await sbAdmin.from('programs')
+        .select('id, title, start_at')
+        .in('id', programIds);
+      if (progs) progs.forEach(p => { programMap[p.id] = p; });
+    }
+
     const header = ['이름','이메일','전화','인원','상태','프로그램','시작일','메모','신청일'];
     const rows = (data || []).map(r => [
       r.name, r.email, r.phone || '', r.party_size, r.status,
-      r.programs?.title || '', r.programs?.start_at || '',
+      programMap[r.program_id]?.title || '',
+      programMap[r.program_id]?.start_at || '',
       (r.note || '').replace(/[\n\r,]/g, ' '),
       r.created_at
     ]);
@@ -355,10 +391,12 @@ app.patch('/api/admin/contacts/:id', requireAdmin, async (req, res) => {
     const { data, error } = await sbAdmin.from('contacts')
       .update({ status })
       .eq('id', req.params.id)
-      .select()
-      .single();
+      .select();
     if (error) throw error;
-    res.json(data);
+    if (!data || data.length === 0) {
+      return res.status(404).json({ error: 'not_found', message: '해당 문의를 찾을 수 없습니다.' });
+    }
+    res.json(data[0]);
   } catch (err) {
     res.status(500).json({ error: 'update_failed', message: err.message });
   }
@@ -371,13 +409,18 @@ app.get('/api/admin/stats', requireAdmin, async (req, res) => {
   try {
     const today = new Date().toISOString().slice(0, 10) + 'T00:00:00+00:00';
 
+    // 단순 count 조회 (조인 없이)
     const [regs, contacts, clicks, regsToday, contactsToday] = await Promise.all([
-      sbAdmin.from('registrations').select('status', { count: 'exact' }),
-      sbAdmin.from('contacts').select('status', { count: 'exact' }),
+      sbAdmin.from('registrations').select('status'),
+      sbAdmin.from('contacts').select('status'),
       sbAdmin.from('program_click_counts').select('click_count'),
-      sbAdmin.from('registrations').select('*', { count: 'exact', head: true }).gte('created_at', today),
-      sbAdmin.from('contacts').select('*', { count: 'exact', head: true }).gte('created_at', today)
+      sbAdmin.from('registrations').select('id', { count: 'exact', head: true }).gte('created_at', today),
+      sbAdmin.from('contacts').select('id', { count: 'exact', head: true }).gte('created_at', today)
     ]);
+
+    // 에러 로깅
+    if (regs.error) console.error('regs error:', regs.error);
+    if (contacts.error) console.error('contacts error:', contacts.error);
 
     const totalClicks = (clicks.data || []).reduce((s, c) => s + (c.click_count || 0), 0);
 
@@ -387,8 +430,8 @@ app.get('/api/admin/stats', requireAdmin, async (req, res) => {
 
     res.json({
       totals: {
-        registrations: regs.count || 0,
-        contacts: contacts.count || 0,
+        registrations: (regs.data || []).length,
+        contacts: (contacts.data || []).length,
         clicks: totalClicks
       },
       today: {
@@ -398,6 +441,7 @@ app.get('/api/admin/stats', requireAdmin, async (req, res) => {
       registrations_by_status: regByStatus
     });
   } catch (err) {
+    console.error('GET /api/admin/stats error:', err);
     res.status(500).json({ error: 'stats_failed', message: err.message });
   }
 });
