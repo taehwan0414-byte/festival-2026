@@ -13,6 +13,9 @@ const SUPABASE_URL = 'https://slkpifsyjvcdsskxugts.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_0bOvCNwHIVEefzz9RgoIfA_FjMPSasn';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
+// 백엔드 API (Render)
+const BACKEND_URL = 'https://festival-2026-backend.onrender.com';
+
 // 축제 시작일 (KST 2026-06-15 21:00)
 const FESTIVAL_START = new Date('2026-06-15T21:00:00+09:00');
 
@@ -174,6 +177,8 @@ const router = {
     else if (hash === '/register') { match = '/register'; }
     // #/contact
     else if (hash === '/contact') { match = '/contact'; }
+    // #/admin
+    else if (hash === '/admin') { match = '/admin'; }
     // #/ 또는 #/#section (홈 + 앵커)
     else { match = '/'; params = { anchor: hash.split('#')[1] }; }
 
@@ -995,7 +1000,248 @@ router.on('/contact', async (app) => {
 });
 
 /* ============================================================
-   15. GSAP 스크롤 애니메이션
+   15. 페이지: 관리자 대시보드
+   ============================================================ */
+router.on('/admin', async (app) => {
+  // localStorage에서 토큰 불러오기
+  let adminToken = localStorage.getItem('admin_token') || '';
+
+  if (!adminToken) {
+    app.innerHTML = `
+      <div class="form-page">
+        <div class="container">
+          <div class="form-card">
+            <h1 class="section-title">관리자 로그인</h1>
+            <p class="section-sub">관리자 토큰을 입력하세요.</p>
+            <form id="adminLoginForm">
+              <div class="form-field">
+                <label class="form-label" for="adminToken">관리자 토큰</label>
+                <input class="form-input" type="password" id="adminToken" placeholder="토큰 입력">
+              </div>
+              <div class="form-actions">
+                <a href="#/" class="btn-secondary">취소</a>
+                <button type="submit" class="btn-primary">로그인</button>
+              </div>
+            </form>
+            <div id="loginError" style="display:none;margin-top:1rem;color:var(--accent-red);font-size:14px;"></div>
+          </div>
+        </div>
+      </div>
+    `;
+    $('#adminLoginForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const token = $('#adminToken').value.trim();
+      if (!token) return;
+      localStorage.setItem('admin_token', token);
+      location.hash = '/admin';
+      // 페이지 새로고침으로 재렌더링
+      location.reload();
+    });
+    return;
+  }
+
+  // 관리자 대시보드 렌더링
+  app.innerHTML = `
+    <div class="form-page">
+      <div class="container">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:2rem;">
+          <h1 class="section-title" style="margin:0;">관리자 대시보드</h1>
+          <button class="btn-secondary" id="adminLogout" style="padding:8px 16px;font-size:14px;">로그아웃</button>
+        </div>
+
+        <div id="adminContent">
+          <p class="loading">데이터를 불러오는 중…</p>
+        </div>
+      </div>
+    </div>
+  `;
+
+  $('#adminLogout').addEventListener('click', () => {
+    localStorage.removeItem('admin_token');
+    location.hash = '/';
+  });
+
+  // 관리자 데이터 로드
+  const headers = { 'Authorization': 'Bearer ' + adminToken };
+  try {
+    const [statsRes, regsRes, contactsRes] = await Promise.all([
+      fetch(`${BACKEND_URL}/api/admin/stats`, { headers }).then(r => r.json()),
+      fetch(`${BACKEND_URL}/api/admin/registrations`, { headers }).then(r => r.json()),
+      fetch(`${BACKEND_URL}/api/admin/contacts`, { headers }).then(r => r.json())
+    ]);
+
+    // 에러 체크
+    if (statsRes.error) {
+      $('#adminContent').innerHTML = `
+        <div class="form-success" style="background:rgba(224,62,62,0.08);border-color:rgba(224,62,62,0.2);color:var(--accent-red);">
+          ⚠ ${escape(statsRes.message || statsRes.error)}
+          <br><br>
+          <a href="#/" class="btn-secondary" style="font-size:14px;">홈으로</a>
+        </div>`;
+      return;
+    }
+
+    renderAdminDashboard(statsRes, regsRes, contactsRes, adminToken);
+  } catch (err) {
+    $('#adminContent').innerHTML = `<p class="loading">백엔드 연결 실패: ${escape(err.message)}</p>`;
+  }
+});
+
+function renderAdminDashboard(stats, regs, contacts, token) {
+  const container = $('#adminContent');
+  const regByStatus = stats.registrations_by_status || {};
+
+  container.innerHTML = `
+    <!-- 통계 카드 -->
+    <div class="modal-stats" style="margin-bottom:2rem;">
+      <div class="modal-stat">
+        <div class="modal-stat-label">총 참가 신청</div>
+        <div class="modal-stat-value">${stats.totals?.registrations || 0}</div>
+      </div>
+      <div class="modal-stat">
+        <div class="modal-stat-label">총 문의</div>
+        <div class="modal-stat-value">${stats.totals?.contacts || 0}</div>
+      </div>
+      <div class="modal-stat">
+        <div class="modal-stat-label">총 클릭수</div>
+        <div class="modal-stat-value">${stats.totals?.clicks || 0}</div>
+      </div>
+      <div class="modal-stat">
+        <div class="modal-stat-label">오늘 신청</div>
+        <div class="modal-stat-value">${stats.today?.registrations || 0}</div>
+      </div>
+    </div>
+
+    <!-- 참가 신청 목록 -->
+    <div style="background:var(--surface);border:1px solid var(--hairline);border-radius:var(--r-xl);padding:var(--s-lg);margin-bottom:var(--s-lg);">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:var(--s-md);">
+        <h3 style="font-size:18px;font-weight:700;">참가 신청 (${regs.count || 0})</h3>
+        <a href="${BACKEND_URL}/api/admin/registrations.csv" 
+           download 
+           style="font-size:14px;color:var(--primary);font-weight:500;text-decoration:none;"
+           onclick="return confirmDownload('${token}')">
+          CSV 다운로드 ↓
+        </a>
+      </div>
+      ${(regs.registrations || []).length === 0 
+        ? '<p style="color:var(--ink-muted);padding:1rem 0;">아직 참가 신청이 없습니다.</p>'
+        : '<div style="overflow-x:auto;"><table style="width:100%;font-size:14px;border-collapse:collapse;">' +
+          '<thead><tr style="border-bottom:2px solid var(--hairline);">' +
+          '<th style="padding:8px;text-align:left;">이름</th>' +
+          '<th style="padding:8px;text-align:left;">이메일</th>' +
+          '<th style="padding:8px;text-align:left;">프로그램</th>' +
+          '<th style="padding:8px;text-align:center;">인원</th>' +
+          '<th style="padding:8px;text-align:center;">상태</th>' +
+          '<th style="padding:8px;text-align:left;">신청일</th>' +
+          '</tr></thead><tbody>' +
+          regs.registrations.map(r => `
+            <tr style="border-bottom:1px solid var(--hairline);">
+              <td style="padding:8px;">${escape(r.name)}</td>
+              <td style="padding:8px;">${escape(r.email)}</td>
+              <td style="padding:8px;">${r.programs ? r.programs.title : '-'}</td>
+              <td style="padding:8px;text-align:center;">${r.party_size}</td>
+              <td style="padding:8px;text-align:center;">
+                <select onchange="updateRegStatus('${r.id}', this.value, '${token}')" 
+                        style="font-size:12px;padding:2px 6px;border:1px solid var(--hairline);border-radius:4px;">
+                  <option value="pending" ${r.status === 'pending' ? 'selected' : ''}>대기</option>
+                  <option value="confirmed" ${r.status === 'confirmed' ? 'selected' : ''}>확정</option>
+                  <option value="cancelled" ${r.status === 'cancelled' ? 'selected' : ''}>취소</option>
+                </select>
+              </td>
+              <td style="padding:8px;font-size:12px;color:var(--ink-faint);">${new Date(r.created_at).toLocaleString('ko-KR')}</td>
+            </tr>
+          `).join('') +
+          '</tbody></table></div>'
+      }
+    </div>
+
+    <!-- 문의 목록 -->
+    <div style="background:var(--surface);border:1px solid var(--hairline);border-radius:var(--r-xl);padding:var(--s-lg);">
+      <h3 style="font-size:18px;font-weight:700;margin-bottom:var(--s-md);">문의 (${contacts.count || 0})</h3>
+      ${(contacts.contacts || []).length === 0
+        ? '<p style="color:var(--ink-muted);padding:1rem 0;">아직 문의가 없습니다.</p>'
+        : contacts.contacts.map(c => `
+          <div style="padding:var(--s-md);border:1px solid var(--hairline);border-radius:var(--r-md);margin-bottom:var(--s-sm);">
+            <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
+              <strong>${escape(c.subject)}</strong>
+              <select onchange="updateContactStatus('${c.id}', this.value, '${token}')"
+                      style="font-size:12px;padding:2px 6px;border:1px solid var(--hairline);border-radius:4px;">
+                <option value="open" ${c.status === 'open' ? 'selected' : ''}>열림</option>
+                <option value="replied" ${c.status === 'replied' ? 'selected' : ''}>답변함</option>
+                <option value="closed" ${c.status === 'closed' ? 'selected' : ''}>종료</option>
+              </select>
+            </div>
+            <div style="font-size:13px;color:var(--ink-muted);margin-bottom:4px;">
+              ${escape(c.name)} · ${escape(c.email)} · ${new Date(c.created_at).toLocaleString('ko-KR')}
+            </div>
+            <p style="font-size:14px;color:var(--ink-secondary);">${escape(c.message)}</p>
+          </div>
+        `).join('')
+      }
+    </div>
+  `;
+}
+
+// 전역 함수 (인라인 이벤트용)
+window.updateRegStatus = async (id, status, token) => {
+  try {
+    const res = await fetch(`${BACKEND_URL}/api/admin/registrations/${id}`, {
+      method: 'PATCH',
+      headers: {
+        'Authorization': 'Bearer ' + token,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ status })
+    });
+    const data = await res.json();
+    if (data.error) {
+      alert('실패: ' + data.message);
+    } else {
+      toast('상태가 변경되었습니다');
+    }
+  } catch (e) {
+    alert('오류: ' + e.message);
+  }
+};
+
+window.updateContactStatus = async (id, status, token) => {
+  try {
+    const res = await fetch(`${BACKEND_URL}/api/admin/contacts/${id}`, {
+      method: 'PATCH',
+      headers: {
+        'Authorization': 'Bearer ' + token,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ status })
+    });
+    const data = await res.json();
+    if (data.error) {
+      alert('실패: ' + data.message);
+    } else {
+      toast('상태가 변경되었습니다');
+    }
+  } catch (e) {
+    alert('오류: ' + e.message);
+  }
+};
+
+window.confirmDownload = (token) => {
+  // fetch로 인증 헤더와 함께 다운로드
+  fetch(`${BACKEND_URL}/api/admin/registrations.csv`, {
+    headers: { 'Authorization': 'Bearer ' + token }
+  }).then(r => r.blob()).then(blob => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'registrations.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  }).catch(e => alert('다운로드 실패: ' + e.message));
+  return false; // 기본 링크 동작 방지
+};
+
+/* ============================================================
+   16. GSAP 스크롤 애니메이션
    ============================================================ */
 function initScrollAnimations() {
   if (!window.gsap || !window.ScrollTrigger) return;
