@@ -150,6 +150,27 @@ app.get('/api/admin/debug', requireAdmin, async (req, res) => {
   try {
     const regsTest = await sbAdmin.from('registrations').select('id, name').limit(5);
     const contactsTest = await sbAdmin.from('contacts').select('id, name').limit(5);
+
+    // service_role JWT 디코딩해서 ref/role 확인
+    let jwtInfo = null;
+    if (SUPABASE_SERVICE_KEY && SUPABASE_SERVICE_KEY.startsWith('eyJ')) {
+      try {
+        const parts = SUPABASE_SERVICE_KEY.split('.');
+        if (parts.length >= 2) {
+          const payload = JSON.parse(Buffer.from(parts[1], 'base64').toString());
+          jwtInfo = {
+            iss: payload.iss,
+            ref: payload.ref,
+            role: payload.role,
+            exp: payload.exp ? new Date(payload.exp * 1000).toISOString() : null,
+            expired: payload.exp ? (Date.now() > payload.exp * 1000) : null
+          };
+        }
+      } catch (e) {
+        jwtInfo = { error: e.message };
+      }
+    }
+
     res.json({
       sbAdmin_exists: !!sbAdmin,
       regs_count: regsTest.data?.length || 0,
@@ -158,7 +179,9 @@ app.get('/api/admin/debug', requireAdmin, async (req, res) => {
       contacts_count: contactsTest.data?.length || 0,
       contacts_error: contactsTest.error?.message || null,
       key_length: SUPABASE_SERVICE_KEY ? SUPABASE_SERVICE_KEY.length : 0,
-      key_starts_with: SUPABASE_SERVICE_KEY ? SUPABASE_SERVICE_KEY.slice(0, 10) : ''
+      key_starts_with: SUPABASE_SERVICE_KEY ? SUPABASE_SERVICE_KEY.slice(0, 10) : '',
+      expected_ref: 'slkpifsyjvcdsskxugts',
+      jwt: jwtInfo
     });
   } catch (err) {
     res.status(500).json({ error: 'debug_failed', message: err.message });
